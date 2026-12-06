@@ -3,6 +3,23 @@ const $=s=>document.querySelector(s);
 let viewer=null,config=null,activeView='overview',viewRequest=0,wallController=null,arLauncher=null;
 const portrait=()=>matchMedia('(orientation:portrait)').matches;
 function message(text){$('#message').textContent=text;$('#message').hidden=!text;}
+
+const touchPointer=matchMedia('(pointer: coarse)');
+function updateInteractionHelp(){
+ $('#interaction-help').textContent=touchPointer.matches
+  ? 'Mit einem Finger ziehen zum Drehen · Mit zwei Fingern zoomen'
+  : 'Mit der Maus ziehen zum Drehen · Mausrad zum Zoomen';
+}
+function updateARAvailability(){
+ const available=Boolean(arLauncher?.canActivateAR);
+ $('#ar-button').hidden=!available;
+ $('#ar-button').disabled=!available||!viewer?.loaded;
+}
+updateInteractionHelp();
+touchPointer.addEventListener('change',updateInteractionHelp);
+addEventListener('pageshow',updateARAvailability);
+addEventListener('focus',updateARAvailability);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateARAvailability();});
 async function setView(key){
  if(!viewer||!viewer.loaded)return;
  activeView=key;const request=++viewRequest;const overview=key==='overview';const view=overview?config.overview:config.views[key];
@@ -38,6 +55,11 @@ async function start(){
   const {installCutaway}=await import('./cutaway.js?v=V23');
   const {createStaticARLauncher}=await import('./ar-launcher.js');
   arLauncher=createStaticARLauncher({src:new URL(config.ar_model,location.href).href,iosSrc:new URL(config.ar_ios_model||'./models/modell.usdz',location.href).href,alt:config.alt,onStatus:status=>{if(status==='failed')message('Die AR-Ansicht konnte nicht geöffnet werden. Bitte erneut versuchen.');}});
+
+  updateARAvailability();
+  // AR support is checked asynchronously by model-viewer, independently of model loading.
+  let arChecks=0;
+  const arReadiness=setInterval(()=>{updateARAvailability();if(++arChecks>=30)clearInterval(arReadiness);},500);
   viewer=document.createElement('model-viewer');const attrs={alt:config.alt,'camera-controls':'','disable-tap':'','disable-pan':'','interaction-prompt':'none','touch-action':'none','environment-image':config.environment||'neutral',exposure:String(config.exposure||.95),'shadow-intensity':'.65','shadow-softness':'1','camera-orbit':config.overview.orbit,'camera-target':config.overview.target.map(v=>`${v}m`).join(' '),'field-of-view':`${config.overview.fov}deg`,ar:'','ar-modes':'webxr scene-viewer quick-look','ar-scale':'auto','ar-placement':'floor','xr-environment':'','ios-src':config.ar_ios_model||'./models/modell.usdz','interpolation-decay':'0'};
   for(const[k,v]of Object.entries(attrs))viewer.setAttribute(k,v);
   if(config.poster)viewer.setAttribute('poster',config.poster);
@@ -53,7 +75,7 @@ async function start(){
    }
    document.body.dataset.cameraState=JSON.stringify({theta:orbit.theta,phi:orbit.phi,radius:orbit.radius,target:{x:target.x,y:target.y,z:target.z},eye:{x:target.x+offset.x,y:target.y+offset.y,z:target.z+offset.z},fov:viewer.getFieldOfView(),view:activeView,viewport:[innerWidth,innerHeight]});
   });
-  viewer.addEventListener('load',async()=>{$('#loading').hidden=true;$('#ar-button').disabled=false;document.querySelectorAll('[data-view]').forEach(b=>b.disabled=false);await setView('overview');try{wallController=installCutaway(viewer,config.cutaway,{isOverview:()=>activeView==='overview',onChange:state=>{document.body.dataset.cutawayState=JSON.stringify(state);}});document.body.dataset.cutawayReady='true';}catch(error){document.body.dataset.cutawayError=error.message;console.error(error);message('Die Modellansicht konnte nicht vollständig vorbereitet werden.');}},{once:true});
+  viewer.addEventListener('load',async()=>{$('#loading').hidden=true;updateARAvailability();document.querySelectorAll('[data-view]').forEach(b=>b.disabled=false);await setView('overview');try{wallController=installCutaway(viewer,config.cutaway,{isOverview:()=>activeView==='overview',onChange:state=>{document.body.dataset.cutawayState=JSON.stringify(state);}});document.body.dataset.cutawayReady='true';}catch(error){document.body.dataset.cutawayError=error.message;console.error(error);message('Die Modellansicht konnte nicht vollständig vorbereitet werden.');}},{once:true});
   viewer.addEventListener('error',()=>{$('#loading').hidden=false;$('#loading-text').textContent='Das Modell konnte nicht geladen werden.';$('#progress').hidden=true;});
   viewer.addEventListener('ar-status',e=>{if(e.detail.status==='failed')message('Die AR-Ansicht konnte nicht geöffnet werden. Bitte erneut versuchen.');else message('');});
   document.body.dataset.modelSource=config.browser_model;viewer.src=config.browser_model;addEventListener('resize',()=>{if(viewer.loaded)setView(activeView);});
